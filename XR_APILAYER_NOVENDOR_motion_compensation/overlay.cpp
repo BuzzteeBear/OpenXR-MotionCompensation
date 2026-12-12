@@ -844,7 +844,7 @@ namespace openxr_api_layer::graphics
         TraceLoggingWriteStart(local, "Overlay::InitializeCrosshair");
 
         // locate the resource in the dll.
-        const HRSRC imageResHandle = FindResource(openxr_api_layer::dllModule, MAKEINTRESOURCE(CROSSHAIR_PNG), "PNG");
+        const HRSRC imageResHandle = FindResource(openxr_api_layer::dllModule, MAKEINTRESOURCE(CROSSHAIR_DDS), "DDS");
         if (!imageResHandle)
         {
             TraceLoggingWriteStop(local, "Overlay::InitializeCrosshair", TLArg(false, "FindResource"));
@@ -878,7 +878,11 @@ namespace openxr_api_layer::graphics
         // load image into texture
         ID3D11Device* const device = composition->getCompositionDevice()->getNativeDevice<graphics::D3D11>();
         auto image = std::make_unique<DirectX::ScratchImage>();
-        CHECK_HRCMD(DirectX::LoadFromWICMemory(pImageFile, imageFileSize, DirectX::WIC_FLAGS_NONE, nullptr, *image));
+        CHECK_HRCMD(DirectX::LoadFromDDSMemory(pImageFile,
+                                      imageFileSize,
+                                      DirectX::DDS_FLAGS_NONE,
+                                      nullptr,
+                                      *image));
 
         ComPtr<ID3D11Resource> crosshairTexture;
         CHECK_HRCMD(DirectX::CreateTexture(device,

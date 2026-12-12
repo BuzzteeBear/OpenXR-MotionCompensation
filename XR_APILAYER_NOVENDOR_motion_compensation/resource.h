@@ -53,7 +53,7 @@
 #define FILEPOSE_ON_WAV                 149
 #define FILEPOSE_OFF_WAV                150
 #define CALIBRATION_RESTORED_WAV        151
-#define CROSSHAIR_PNG                   152
+#define CROSSHAIR_DDS                   152
 #define CROSSHAIR_ON_WAV                153
 #define CROSSHAIR_OFF_WAV               154
 

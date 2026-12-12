@@ -160,7 +160,7 @@ CROSSHAIR_OFF_WAV       WAVE                    "sounds\\crosshair_off.wav"
 // PNG
 //
 
-CROSSHAIR_PNG           PNG                     "images\\crosshair.png"
+CROSSHAIR_DDS           DDS                     "images\\crosshair.dds"
 
 #endif    // English (United States) resources
 /////////////////////////////////////////////////////////////////////////////
