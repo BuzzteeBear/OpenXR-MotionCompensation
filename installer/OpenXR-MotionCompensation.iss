@@ -50,7 +50,7 @@ Source: "{#SourcePath}\..\XR_APILAYER_NOVENDOR_motion_compensation\XR_APILAYER_N
 Source: "{#SourcePath}\..\bin\Win32\Release\XR_APILAYER_NOVENDOR_motion_compensation_32.dll"; DestDir: "{app}"; Flags: ignoreversion; Tasks: x86
 Source: "{#SourcePath}\..\XR_APILAYER_NOVENDOR_motion_compensation\XR_APILAYER_NOVENDOR_motion_compensation_32.json"; DestDir: "{app}"; Flags: ignoreversion; Tasks: x86
 Source: "{#SourcePath}\..\bin\x64\Release\MmfReader\app.publish\MmfReader.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourcePath}\..\bin\x64\Release\net8.0-windows\*"; DestDir: "{app}\OxrmcDashboard"; Excludes: "*.pdb"; Flags: ignoreversion
+Source: "{#SourcePath}\..\bin\x64\Release\net9.0-windows7.0\*"; DestDir: "{app}\OxrmcDashboard"; Excludes: "*.pdb"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\OXRMC MMF Reader"; Filename: "{app}\MmfReader.exe"; WorkingDir: "{app}"
