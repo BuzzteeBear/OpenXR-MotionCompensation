@@ -242,6 +242,10 @@ namespace
             {
                 m_fenceOnCompositionDevice->waitOnCpu(m_fenceValue);
             }
+
+            // Clean up cached imported textures before destroying the swapchain
+            m_applicationDevice->clearSwapchainCache(m_swapchain);
+
             if (xrDestroySwapchain)
             {
                 xrDestroySwapchain(m_swapchain);

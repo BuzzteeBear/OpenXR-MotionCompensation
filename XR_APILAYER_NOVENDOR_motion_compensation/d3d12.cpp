@@ -97,20 +97,33 @@ namespace {
             TraceLoggingWriteStop(local, "D3D12Fence_Wait");
         }
 
-        void waitOnCpu(uint64_t value) override {
-            TraceLocalActivity(local);
-            TraceLoggingWriteStart(
-                local, "D3D12Fence_Wait", TLPArg(this, "Fence"), TLArg("Host", "WaitType"), TLArg(value, "Value"));
+        void waitOnCpu(uint64_t value) override
+         {
+             TraceLocalActivity(local);
+             TraceLoggingWriteStart(
+                 local, "D3D12Fence_Wait", TLPArg(this, "Fence"), TLArg("Host", "WaitType"), TLArg(value, "Value"));
 
-            wil::unique_handle eventHandle;
-            CHECK_HRCMD(m_commandQueue->Signal(m_fence.Get(), value));
-            *eventHandle.put() = CreateEventEx(nullptr, "D3D Fence", 0, EVENT_ALL_ACCESS);
-            CHECK_HRCMD(m_fence->SetEventOnCompletion(value, eventHandle.get()));
-            WaitForSingleObject(eventHandle.get(), INFINITE);
-            ResetEvent(eventHandle.get());
+             // Check if fence has already completed the value
+             uint64_t completedValue = m_fence->GetCompletedValue();
+             if (completedValue >= value)
+             {
+                 TraceLoggingWriteStop(local, "D3D12Fence_Wait", TLArg(true, "Already_Signaled"));
+                 return;
+             }
 
-            TraceLoggingWriteStop(local, "D3D12Fence_Wait");
-        }
+             wil::unique_handle eventHandle;
+             *eventHandle.put() = CreateEventEx(nullptr, "D3D Fence", 0, EVENT_ALL_ACCESS);
+             if (!eventHandle)
+             {
+                 CHECK_HRESULT(HRESULT_FROM_WIN32(GetLastError()), "Failed to create fence wait event");
+                 return;
+             }
+
+             CHECK_HRCMD(m_fence->SetEventOnCompletion(value, eventHandle.get()));
+             WaitForSingleObject(eventHandle.get(), INFINITE);
+
+             TraceLoggingWriteStop(local, "D3D12Fence_Wait");
+         }
 
         bool isShareable() const override {
             return m_isShareable;
@@ -223,8 +236,36 @@ namespace {
     struct D3D12ReusableCommandList {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12GraphicsCommandList> commandList;
-        uint32_t completedFenceValue{0};
+        uint64_t completedFenceValue{0};
     };
+
+    // Helper to issue resource-state barriers for copy operations
+    void issueResourceBarrier(ID3D12GraphicsCommandList* cmdList,
+                              ID3D12Resource* resource,
+                              D3D12_RESOURCE_STATES stateBefore,
+                              D3D12_RESOURCE_STATES stateAfter)
+    {
+        if (stateBefore == stateAfter)
+            return;
+
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = resource;
+        barrier.Transition.StateBefore = stateBefore;
+        barrier.Transition.StateAfter = stateAfter;
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        cmdList->ResourceBarrier(1, &barrier);
+    }
+
+    // Flush pipeline to ensure barriers and prior operations are visible
+    void flushPipeline(ID3D12GraphicsCommandList* cmdList)
+    {
+        // Issue a UAV barrier to ensure all prior operations complete
+        D3D12_RESOURCE_BARRIER uavBarrier{};
+        uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        uavBarrier.UAV.pResource = nullptr;  // Global UAV barrier
+        cmdList->ResourceBarrier(1, &uavBarrier);
+    }
 
     struct D3D12GraphicsDevice : IGraphicsDevice {
         D3D12GraphicsDevice(ID3D12Device* device, ID3D12CommandQueue* commandQueue)
@@ -313,44 +354,100 @@ namespace {
         }
 
         std::shared_ptr<IGraphicsTexture> createTexture(const XrSwapchainCreateInfo& info,
-                                                        bool shareable) override
-        {
-            D3D12_RESOURCE_DESC desc{};
-            desc.Format = (DXGI_FORMAT)info.format;
-            desc.Width = info.width;
-            desc.Height = info.height;
-            desc.DepthOrArraySize = static_cast<uint16_t>(info.arraySize);
-            desc.MipLevels = static_cast<uint16_t>(info.mipCount);
-            desc.SampleDesc.Count = info.sampleCount;
-            desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-            D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON;
-            if (info.usageFlags & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT) {
-                desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-                initialState = D3D12_RESOURCE_STATE_RENDER_TARGET;
-            }
-            if (info.usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
-                desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-                initialState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-            }
-            if (!(info.usageFlags & XR_SWAPCHAIN_USAGE_SAMPLED_BIT)) {
-                desc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
-            }
-            if (info.usageFlags & XR_SWAPCHAIN_USAGE_UNORDERED_ACCESS_BIT) {
-                desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            }
+                                                         bool shareable) override
+         {
+             TraceLocalActivity(local);
+             TraceLoggingWriteStart(local,
+                                    "D3D12GraphicsDevice_createTexture",
+                                    TLArg((int64_t)info.format, "Format"),
+                                    TLArg(info.width, "Width"),
+                                    TLArg(info.height, "Height"),
+                                    TLArg(shareable, "Shareable"));
 
-            ComPtr<ID3D12Resource> texture;
-            D3D12_HEAP_PROPERTIES heapType{};
-            heapType.Type = D3D12_HEAP_TYPE_DEFAULT;
-            heapType.CreationNodeMask = heapType.VisibleNodeMask = 1;
-            CHECK_HRCMD(m_device->CreateCommittedResource(&heapType,
-                                                          shareable ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE,
-                                                          &desc,
-                                                          initialState,
-                                                          nullptr,
-                                                          IID_PPV_ARGS(texture.ReleaseAndGetAddressOf())));
-            return std::make_shared<D3D12Texture>(texture.Get());
-        }
+             DXGI_FORMAT format = (DXGI_FORMAT)info.format;
+             DXGI_FORMAT fallbackFormat = format;
+             
+             // Validate format is supported by D3D12 texture resources
+             D3D12_FEATURE_DATA_FORMAT_SUPPORT formatSupport{};
+             formatSupport.Format = format;
+             HRESULT hr = m_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
+             
+             if (FAILED(hr) || !(formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D)) {
+                 ErrorLog("%s: format %d is not supported for texture resources, attempting fallback", __FUNCTION__, format);
+                 
+                 // Attempt fallbacks for common unsupported formats
+                 if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
+                     fallbackFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+                 } else if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
+                     fallbackFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+                 } else if (format == DXGI_FORMAT_BC1_UNORM_SRGB) {
+                     fallbackFormat = DXGI_FORMAT_BC1_UNORM;
+                 } else if (format == DXGI_FORMAT_BC3_UNORM_SRGB) {
+                     fallbackFormat = DXGI_FORMAT_BC3_UNORM;
+                 } else {
+                     // Last resort: use R8G8B8A8_UNORM for any other unsupported format
+                     fallbackFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+                     ErrorLog("%s: no fallback available for format %d, using R8G8B8A8_UNORM", __FUNCTION__, format);
+                 }
+                 
+                 // Verify fallback format is supported
+                 formatSupport.Format = fallbackFormat;
+                 hr = m_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &formatSupport, sizeof(formatSupport));
+                 if (FAILED(hr) || !(formatSupport.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D)) {
+                     ErrorLog("%s: fallback format %d is also not supported", __FUNCTION__, fallbackFormat);
+                     throw std::runtime_error("No suitable texture format available");
+                 }
+                 
+                 ErrorLog("%s: using fallback format %d instead of %d", __FUNCTION__, fallbackFormat, format);
+                 TraceLoggingWriteTagged(local,
+                                        "D3D12GraphicsDevice_createTexture",
+                                        TLArg((int64_t)format, "Requested_Format"),
+                                        TLArg((int64_t)fallbackFormat, "Fallback_Format"));
+             }
+
+             D3D12_RESOURCE_DESC desc{};
+             desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+             desc.Format = fallbackFormat;
+             desc.Width = info.width;
+             desc.Height = info.height;
+             desc.DepthOrArraySize = static_cast<uint16_t>(info.arraySize);
+             desc.MipLevels = static_cast<uint16_t>(info.mipCount);
+             desc.SampleDesc.Count = info.sampleCount;
+             desc.SampleDesc.Quality = 0;
+             desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+             D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON;
+             
+             if (info.usageFlags & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT) {
+                 desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+                 initialState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+             }
+             if (info.usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+                 desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+                 initialState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+             }
+             if (!(info.usageFlags & XR_SWAPCHAIN_USAGE_SAMPLED_BIT)) {
+                 desc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+             }
+             if (info.usageFlags & XR_SWAPCHAIN_USAGE_UNORDERED_ACCESS_BIT) {
+                 desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+             }
+
+             ComPtr<ID3D12Resource> texture;
+             D3D12_HEAP_PROPERTIES heapType{};
+             heapType.Type = D3D12_HEAP_TYPE_DEFAULT;
+             heapType.CreationNodeMask = heapType.VisibleNodeMask = 1;
+             CHECK_HRCMD(m_device->CreateCommittedResource(&heapType,
+                                                           shareable ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE,
+                                                           &desc,
+                                                           initialState,
+                                                           nullptr,
+                                                           IID_PPV_ARGS(texture.ReleaseAndGetAddressOf())));
+
+             TraceLoggingWriteStop(local, "D3D12GraphicsDevice_createTexture", 
+                                  TLPArg(texture.Get(), "Texture"),
+                                  TLArg((int64_t)fallbackFormat, "Format_Used"));
+             return std::make_shared<D3D12Texture>(texture.Get());
+         }
 
         std::shared_ptr<IGraphicsTexture> openTexture(const ShareableHandle& handle) override {
             TraceLocalActivity(local);
@@ -389,7 +486,29 @@ namespace {
             TraceLoggingWriteStart(local, "D3D12Texture_Copy", TLPArg(from, "Source"), TLPArg(to, "Destination"));
 
             D3D12ReusableCommandList commandList = getCommandList();
-            commandList.commandList->CopyResource(to->getNativeTexture<D3D12>(), from->getNativeTexture<D3D12>());
+            ID3D12Resource* srcResource = from->getNativeTexture<D3D12>();
+            ID3D12Resource* dstResource = to->getNativeTexture<D3D12>();
+
+            // Transition source to COPY_SOURCE
+            issueResourceBarrier(commandList.commandList.Get(), srcResource,
+                                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+            // Transition destination to COPY_DEST
+            issueResourceBarrier(commandList.commandList.Get(), dstResource,
+                                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+
+            // Flush pipeline to ensure barriers take effect
+            flushPipeline(commandList.commandList.Get());
+
+            // Perform copy
+            commandList.commandList->CopyResource(dstResource, srcResource);
+
+            // Transition back to COMMON
+            issueResourceBarrier(commandList.commandList.Get(), srcResource,
+                                 D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+            issueResourceBarrier(commandList.commandList.Get(), dstResource,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+
             submitCommandList(std::move(commandList));
 
             TraceLoggingWriteStop(local, "D3D12Texture_Copy");
@@ -413,53 +532,85 @@ namespace {
         }
 
         bool CopyAppTexture(const SwapchainState& swapchainState,
-                            uint32_t eye,
-                            std::shared_ptr<IGraphicsTexture> target,
-                            bool fromApp) override
-        {
-            TraceLocalActivity(local);
-            TraceLoggingWriteStart(local,
-                                   "D3D11GraphicsDevice_CopyAppTexture",
-                                   TLArg(swapchainState.index, "Index"),
-                                   TLArg(static_cast<uint32_t>(swapchainState.format), "Format"),
-                                   TLArg(swapchainState.doRelease, "DoRelease"),
-                                   TLArg(swapchainState.texturesD3D12.size(), "Size"),
-                                   TLArg(eye, "Eye"),
-                                   TLPArg(target.get(), "Target"),
-                                   TLArg(fromApp, "FromApp"));
+                             uint32_t eye,
+                             std::shared_ptr<IGraphicsTexture> target,
+                             bool fromApp) override
+         {
+             TraceLocalActivity(local);
+             TraceLoggingWriteStart(local,
+                                    "D3D12GraphicsDevice_CopyAppTexture",
+                                    TLArg(swapchainState.index, "Index"),
+                                    TLArg(static_cast<uint32_t>(swapchainState.format), "Format"),
+                                    TLArg(swapchainState.doRelease, "DoRelease"),
+                                    TLArg(swapchainState.texturesD3D12.size(), "Size"),
+                                    TLArg(eye, "Eye"),
+                                    TLPArg(target.get(), "Target"),
+                                    TLArg(fromApp, "FromApp"));
 
-            if (swapchainState.index >= swapchainState.texturesD3D12.size())
-            {
-                ErrorLog("%s: invalid to texture index %u, max: %u",
-                         __FUNCTION__,
-                         swapchainState.index,
-                         swapchainState.texturesD3D12.size() - 1);
-                TraceLoggingWriteStop(local, "D3D11GraphicsDevice_CopyAppTexture", TLArg(false, "Index_In_Range"));
-                return false;
-            }
+             if (swapchainState.index >= swapchainState.texturesD3D12.size())
+             {
+                 ErrorLog("%s: invalid to texture index %u, max: %u",
+                          __FUNCTION__,
+                          swapchainState.index,
+                          swapchainState.texturesD3D12.size() - 1);
+                 TraceLoggingWriteStop(local, "D3D12GraphicsDevice_CopyAppTexture", TLArg(false, "Index_In_Range"));
+                 return false;
+             }
 
-            // we need separate handles for the same swapchain if the app renders both eyes to a single texture
-            const std::pair<XrSwapchain, uint32_t> key{swapchainState.swapchain, eye};
-            if (!m_SwapchainTextures.contains(key))
-            {
-                const auto handle = target->getTextureHandle();
-                m_SwapchainTextures[key] = openTexture(handle);
-            }
-            const auto sharedTexture = m_SwapchainTextures[key];
-            D3D12ReusableCommandList commandList = getCommandList();
-            if (fromApp)
-            {
-                commandList.commandList->CopyResource(sharedTexture->getNativeTexture<D3D12>(),
-                                                      swapchainState.texturesD3D12[swapchainState.index]);
-            }
-            else
-            {
-                commandList.commandList->CopyResource(swapchainState.texturesD3D12[swapchainState.index],
-                                                      sharedTexture->getNativeTexture<D3D12>());
-            }
-            submitCommandList(std::move(commandList));
-            return true;
-        }
+             // we need separate handles for the same swapchain if the app renders both eyes to a single texture
+             const std::pair<XrSwapchain, uint32_t> key{swapchainState.swapchain, eye};
+             if (!m_SwapchainTextures.contains(key))
+             {
+                 const auto handle = target->getTextureHandle();
+                 m_SwapchainTextures[key] = openTexture(handle);
+             }
+             const auto sharedTexture = m_SwapchainTextures[key];
+             D3D12ReusableCommandList commandList = getCommandList();
+             
+             ID3D12Resource* srcResource;
+             ID3D12Resource* dstResource;
+
+             if (fromApp)
+             {
+                 srcResource = swapchainState.texturesD3D12[swapchainState.index];
+                 dstResource = sharedTexture->getNativeTexture<D3D12>();
+                 
+                 // Transition source (app texture) to COPY_SOURCE
+                 issueResourceBarrier(commandList.commandList.Get(), srcResource,
+                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                 // Transition destination (shared texture) to COPY_DEST
+                 issueResourceBarrier(commandList.commandList.Get(), dstResource,
+                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+             }
+             else
+             {
+                 srcResource = sharedTexture->getNativeTexture<D3D12>();
+                 dstResource = swapchainState.texturesD3D12[swapchainState.index];
+                 
+                 // Transition source (shared texture) to COPY_SOURCE
+                 issueResourceBarrier(commandList.commandList.Get(), srcResource,
+                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                 // Transition destination (app texture) to COPY_DEST
+                 issueResourceBarrier(commandList.commandList.Get(), dstResource,
+                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+             }
+
+             // Flush pipeline to ensure barriers take effect
+             flushPipeline(commandList.commandList.Get());
+
+             commandList.commandList->CopyResource(dstResource, srcResource);
+
+             // Transition both back to COMMON
+             issueResourceBarrier(commandList.commandList.Get(), srcResource,
+                                 D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+             issueResourceBarrier(commandList.commandList.Get(), dstResource,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+
+             submitCommandList(std::move(commandList));
+             
+             TraceLoggingWriteStop(local, "D3D12GraphicsDevice_CopyAppTexture", TLArg(true, "Success"));
+             return true;
+         }
         void setViewProjection(const xr::math::ViewProjection& view) override
         {
             ErrorLog("%s: function not implemented!", __FUNCTION__);
@@ -489,37 +640,50 @@ namespace {
         }
 
         D3D12ReusableCommandList getCommandList() {
-            std::lock_guard lock(m_commandListPoolMutex);
+             std::lock_guard lock(m_commandListPoolMutex);
 
-            if (m_availableCommandList.empty()) {
-                // Recycle completed command lists.
-                while (!m_pendingCommandList.empty() && m_commandListPoolFence->GetCompletedValue() >=
-                                                            m_pendingCommandList.front().completedFenceValue) {
-                    m_availableCommandList.push_back(std::move(m_pendingCommandList.front()));
-                    m_pendingCommandList.pop_front();
-                }
-            }
+             if (m_availableCommandList.empty()) {
+                 // Recycle completed command lists.
+                 while (!m_pendingCommandList.empty() && m_commandListPoolFence->GetCompletedValue() >=
+                                                             m_pendingCommandList.front().completedFenceValue) {
+                     D3D12ReusableCommandList recycled = std::move(m_pendingCommandList.front());
+                     m_pendingCommandList.pop_front();
+                     
+                     // Reset the command allocator to reclaim GPU memory
+                     CHECK_HRCMD(recycled.allocator->Reset());
+                     
+                     m_availableCommandList.push_back(std::move(recycled));
+                 }
+             }
 
-            D3D12ReusableCommandList commandList;
-            if (m_availableCommandList.empty()) {
-                // Allocate a new command list if needed.
-                CHECK_HRCMD(m_device->CreateCommandAllocator(
-                    D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(commandList.allocator.ReleaseAndGetAddressOf())));
-                CHECK_HRCMD(
-                    m_device->CreateCommandList(0,
-                                                D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                commandList.allocator.Get(),
-                                                nullptr,
-                                                IID_PPV_ARGS(commandList.commandList.ReleaseAndGetAddressOf())));
-            } else {
-                commandList = m_availableCommandList.front();
-                m_availableCommandList.pop_front();
+             D3D12ReusableCommandList commandList;
+             if (m_availableCommandList.empty()) {
+                 // No recycled command lists available, allocate a new one.
+                 TraceLocalActivity(local);
+                 TraceLoggingWriteStart(local, "D3D12GraphicsDevice_CreateCommandList");
+                 
+                 CHECK_HRCMD(m_device->CreateCommandAllocator(
+                     D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(commandList.allocator.ReleaseAndGetAddressOf())));
+                 CHECK_HRCMD(
+                     m_device->CreateCommandList(0,
+                                                 D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                 commandList.allocator.Get(),
+                                                 nullptr,
+                                                 IID_PPV_ARGS(commandList.commandList.ReleaseAndGetAddressOf())));
+                 
+                 commandList.completedFenceValue = 0;
+                 
+                 TraceLoggingWriteStop(local, "D3D12GraphicsDevice_CreateCommandList");
+             } else {
+                 // Reuse an available command list
+                 commandList = m_availableCommandList.front();
+                 m_availableCommandList.pop_front();
 
-                // Reset the command list before reuse.
-                CHECK_HRCMD(commandList.commandList->Reset(commandList.allocator.Get(), nullptr));
-            }
-            return commandList;
-        }
+                 // Reset the command list before reuse.
+                 CHECK_HRCMD(commandList.commandList->Reset(commandList.allocator.Get(), nullptr));
+             }
+             return commandList;
+         }
 
         void submitCommandList(D3D12ReusableCommandList commandList) {
             std::lock_guard lock(m_commandListPoolMutex);
@@ -527,9 +691,27 @@ namespace {
             CHECK_HRCMD(commandList.commandList->Close());
             m_commandQueue->ExecuteCommandLists(
                 1, reinterpret_cast<ID3D12CommandList**>(commandList.commandList.GetAddressOf()));
-            commandList.completedFenceValue = m_commandListPoolFenceValue + 1;
-            m_commandQueue->Signal(m_commandListPoolFence.Get(), commandList.completedFenceValue);
+            commandList.completedFenceValue = ++m_commandListPoolFenceValue;
+            CHECK_HRCMD(m_commandQueue->Signal(m_commandListPoolFence.Get(),
+                                   commandList.completedFenceValue));
             m_pendingCommandList.push_back(std::move(commandList));
+        }
+
+        void clearSwapchainCache(XrSwapchain swapchain)
+        {
+            std::lock_guard lock(m_commandListPoolMutex);
+            auto it = m_SwapchainTextures.begin();
+            while (it != m_SwapchainTextures.end())
+            {
+                if (it->first.first == swapchain)
+                {
+                    it = m_SwapchainTextures.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
         }
 
         const ComPtr<ID3D12Device> m_device;
@@ -539,11 +721,10 @@ namespace {
         std::deque<D3D12ReusableCommandList> m_availableCommandList;
         std::deque<D3D12ReusableCommandList> m_pendingCommandList;
         ComPtr<ID3D12Fence> m_commandListPoolFence;
-        uint32_t m_commandListPoolFenceValue{0};
+        uint64_t m_commandListPoolFenceValue{0};
 
         std::map<std::pair<XrSwapchain, uint32_t>, std::shared_ptr<IGraphicsTexture>> m_SwapchainTextures;
     };
-
 } // namespace
 
 namespace openxr_api_layer::graphics::internal {

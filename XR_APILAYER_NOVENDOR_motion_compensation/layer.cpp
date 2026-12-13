@@ -156,9 +156,6 @@ namespace openxr_api_layer
         GetConfig()->GetBool(Cfg::OverlayEnabled, overlayEnabled);
         if (overlayEnabled)
         {
-            // Needed by DirectXTex.
-            // TODO: try to avoid this call (maybe use a dxtk instead?)
-            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             m_Overlay = std::make_unique<graphics::Overlay>();
             m_CompositionFrameworkFactory = createCompositionFrameworkFactory(*createInfo,
                                                                               GetXrInstance(),

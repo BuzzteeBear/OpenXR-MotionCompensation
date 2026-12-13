@@ -264,6 +264,8 @@ float4 psMain(VSOutput input) : SV_TARGET {
 
         virtual void copyTexture(IGraphicsTexture* from, IGraphicsTexture* to) = 0;
 
+        virtual void clearSwapchainCache(XrSwapchain swapchain) = 0;
+
         virtual std::shared_ptr<IShaderBuffer> createBuffer(size_t size,
                                                             std::string_view debugName,
                                                             const void* initialData = nullptr,

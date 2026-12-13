@@ -869,6 +869,11 @@ namespace
             TraceLoggingWriteStop(local, "D3D11Texture_Copy");
         }
 
+        void clearSwapchainCache(XrSwapchain swapchain) override
+        {
+            // D3D11 does not cache imported swapchain textures
+        }
+
         GenericFormat translateToGenericFormat(int64_t format) const override
         {
             return (DXGI_FORMAT)format;
