@@ -71,7 +71,7 @@ jobs:
       if: ${{matrix.platform == 'x64'}}
       uses: actions/attest-build-provenance@v1
       with:
-        subject-path: 'bin\${{matrix.platform}}\${{env.BUILD_CONFIGURATION}}\net8.0-windows\*.exe'
+        subject-path: 'bin\${{matrix.platform}}\${{env.BUILD_CONFIGURATION}}\net9.0-windows7.0\*.exe'
       
     - name: Upload artifact
       uses: actions/upload-artifact@v4
