@@ -28,8 +28,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
-    
+    runs-on: windows-2025-vs2026
+
     strategy:
       matrix:
         platform: [win32, x64]
@@ -38,14 +38,15 @@ jobs:
 
     steps:
     - name: Check out repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         lfs: true
         submodules: true
     
     - name: Add MSBuild to PATH
-      uses: microsoft/setup-msbuild@v2
+      uses: microsoft/setup-msbuild@v3
       with:
+        vs-version: '[18.0,19.0)'
         msbuild-architecture: x64
 
     - name: Restore NuGet packages
@@ -57,24 +58,24 @@ jobs:
       run: msbuild /t:rebuild /p:Configuration=${{env.BUILD_CONFIGURATION}} /p:Platform=${{matrix.platform}} /v:diag  ${{env.SOLUTION_FILE_PATH}}
       
     - name: Attest DLL provenance
-      uses: actions/attest-build-provenance@v1
+      uses: actions/attest-build-provenance@v4
       with:
         subject-path: 'bin\${{matrix.platform}}\${{env.BUILD_CONFIGURATION}}\*.dll'
           
     - name: Attest MMF Reader provenance
       if: ${{matrix.platform == 'x64'}}
-      uses: actions/attest-build-provenance@v1
+      uses: actions/attest-build-provenance@v4
       with:
         subject-path: 'bin\${{matrix.platform}}\${{env.BUILD_CONFIGURATION}}\MmfReader\*.exe'
         
     - name: Attest Dashboard provenance
       if: ${{matrix.platform == 'x64'}}
-      uses: actions/attest-build-provenance@v1
+      uses: actions/attest-build-provenance@v4
       with:
         subject-path: 'bin\${{matrix.platform}}\${{env.BUILD_CONFIGURATION}}\net9.0-windows7.0\*.exe'
       
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       id: binary-upload-step
       with:
         name: oxrmc-bin-(${{matrix.platform}})
@@ -88,7 +89,7 @@ jobs:
     
     steps:
     - name: Merge artifacts
-      uses: actions/upload-artifact/merge@v4
+      uses: actions/upload-artifact/merge@v7
       id: binary-merge-step
       with:
         name: oxrmc-bin
@@ -102,11 +103,11 @@ jobs:
     
     steps:
     - name: Check out repository
-      uses: actions/checkout@v4
-      
+      uses: actions/checkout@v7
+
     - name: Request SignPath signature for binaries...
       if: ${{inputs.sign}}
-      uses: signpath/github-action-submit-signing-request@v1
+      uses: signpath/github-action-submit-signing-request@v3
       with:
         api-token: ${{secrets.APPVEYOR_API_TOKEN}}
         organization-id: 11e4bc12-01ae-4f8c-8c5f-233747e24ab1
@@ -119,30 +120,30 @@ jobs:
         
     - name: ... or just download binary artifacts
       if: ${{!inputs.sign}}
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: oxrmc-bin
         path: bin
             
     - name: Build inno setup installer
-      uses: Minionguyjpro/Inno-Setup-Action@v1.0.0
+      uses: Minionguyjpro/Inno-Setup-Action@v1.3.0
       with:
         path: installer/OpenXR-MotionCompensation.iss
     
     - name: Attest provenance
-      uses: actions/attest-build-provenance@v1
+      uses: actions/attest-build-provenance@v4
       with:
         subject-path: 'bin\installer\*.exe'
       
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       id: installer-upload-step
       with:
         name: oxrmc-installer
         path: 'bin\installer\*.exe'
         
     - name: Remove binary artifact
-      uses: geekyeggo/delete-artifact@v5
+      uses: geekyeggo/delete-artifact@v6
       with:
           name: oxrmc-bin
         
@@ -153,7 +154,7 @@ jobs:
     
     steps:
     - name: Request SignPath signature for installer
-      uses: signpath/github-action-submit-signing-request@v1
+      uses: signpath/github-action-submit-signing-request@v3
       with:
         api-token: ${{secrets.APPVEYOR_API_TOKEN}}
         organization-id: 11e4bc12-01ae-4f8c-8c5f-233747e24ab1
@@ -164,6 +165,6 @@ jobs:
           version: "${{ inputs.version }}" 
         
     - name: Remove installer artifact
-      uses: geekyeggo/delete-artifact@v5
+      uses: geekyeggo/delete-artifact@v6
       with:
           name: oxrmc-installer

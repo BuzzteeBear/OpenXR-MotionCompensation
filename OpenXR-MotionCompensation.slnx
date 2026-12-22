@@ -1,0 +1,38 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Win32" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/Solution Files/">
+    <File Path=".clang-format" />
+    <File Path=".gitattributes" />
+    <File Path=".gitignore" />
+    <File Path="docs/Developers_Manual.md" />
+    <File Path="docs/README.md" />
+    <File Path="LICENSE" />
+    <File Path="SharedProperties.props" />
+  </Folder>
+  <Folder Name="/Solution Files/Configuration/">
+    <File Path="configuration/OpenXR-MotionCompensation.ini" />
+  </Folder>
+  <Folder Name="/Solution Files/Scripts/">
+    <File Path="scripts/Install-OpenXR-MotionCompensation.ps1" />
+    <File Path="scripts/Trace_OpenXR-MotionCompensation.wprp" />
+    <File Path="scripts/Uninstall-OpenXR-MotionCompensation.ps1" />
+  </Folder>
+  <Project Path="MmfReader/MmfReader.csproj" Id="54a184ff-d0f6-44e8-90c9-4097561c5eb9">
+    <Platform Solution="*|Win32" Project="Win32" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Build Solution="*|Win32" Project="false" />
+  </Project>
+  <Project Path="OxrmcDashboard/OxrmcDashboard.csproj">
+    <Build Solution="*|Win32" Project="false" />
+  </Project>
+  <Project Path="OxrmcDashboardLibrary/OxrmcDashboardLibrary.csproj">
+    <Build Solution="*|Win32" Project="false" />
+  </Project>
+  <Project Path="XR_APILAYER_NOVENDOR_motion_compensation/XR_APILAYER_NOVENDOR_motion_compensation.vcxproj" Id="a772d93d-0e95-4a88-8fe8-a67ab6c57e2b" />
+  <Properties Name="Visual Studio">
+    <Property Name="MinimumVersion" Value="18.0.0.0" />
+  </Properties>
+</Solution>

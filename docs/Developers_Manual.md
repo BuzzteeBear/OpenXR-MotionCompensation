@@ -17,7 +17,7 @@ To be able to do that, the software needs to be informed on the motion rig movem
 
 Prerequisites:
 
-- Visual Studio 2022 or above;
+- Visual Studio 2026 or above;
 - NuGet package manager (installed via Visual Studio Installer);
 - Python 3 interpreter (installed via Visual Studio Installer or externally available in your PATH).
 - Inno Setup Compiler for creating an installation executable
