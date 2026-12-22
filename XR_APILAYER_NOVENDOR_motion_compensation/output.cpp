@@ -165,7 +165,7 @@ namespace output
         return g_EventMmf.get();
     }
 
-    void PoseMmf::Transmit(const XrPosef& position, int poseType)
+    bool PoseMmf::Transmit(const XrPosef& position, int poseType, int source, int kind)
     {
         using namespace std::chrono;
 
@@ -198,12 +198,24 @@ namespace output
         // queue up event
         if (poseType > 0)
         {
+            LARGE_INTEGER captureTicks;
+            if (!QueryPerformanceCounter(&captureTicks))
+            {
+                ErrorLog("PoseMmf::Transmit: QueryPerformanceCounter failed");
+                return false;
+            }
             std::unique_lock lock(m_QueueMutex);
-            m_EventQueue.push_back({position, poseType});
+            if (m_EventQueue.size() >= 8192)
+            {
+                ErrorLog("PoseMmf::Transmit: pose queue overflow");
+                return false;
+            }
+            m_EventQueue.push_back({position, poseType, captureTicks.QuadPart, source, kind});
             DebugLog("PoseMmf::Transmit: pushed pose: %d / %s, queue size = %u", poseType, xr::ToString(position).c_str(), m_EventQueue.size());
         }
 
         TraceLoggingWriteStop(local, "PoseMmf::Transmit");
+        return true;
     }
 
     void PoseMmf::Reset()
@@ -220,15 +232,15 @@ namespace output
 
     bool PoseMmf::WriteImpl(Mmf& mmf)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-        std::pair<XrPosef, int32_t> data;
+        PoseSample data{};
         if (!mmf.Read(&data, sizeof(data), 0))
         {
             m_MmfError.store(true);
             return false;
         }
-        if (data.second > 0)
+        if (data.sampleType > 0)
         {
             // waiting on processing
             return true;
@@ -241,8 +253,8 @@ namespace output
         }
 
         DebugLog("PoseMmf::WriteImpl: writing pose: %d / %s",
-                 m_EventQueue.front().second,
-                 xr::ToString(m_EventQueue.front().first).c_str());   
+                 m_EventQueue.front().sampleType,
+                 xr::ToString(m_EventQueue.front().pose).c_str());
         if (!mmf.Write(&m_EventQueue.front(), sizeof(data)))
         {
             m_MmfError.store(true);

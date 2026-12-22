@@ -2131,7 +2131,7 @@ namespace openxr_api_layer
         {
             // locate motion controller
             XrPosef pose{};
-            if (!m_Tracker->GetControllerPose(pose, m_Session, time))
+            if (!m_Tracker->GetControllerPose(pose, m_Session, time, true))
             {
                 ErrorLog("%s: unable to locate physical tracker", __FUNCTION__);
                 return {};
@@ -2168,9 +2168,16 @@ namespace openxr_api_layer
         return m_CalibratedHmdPose;
     }
 
+    std::optional<XrPosef> OpenXrLayer::GetCalibratedControllerPose() const
+    {
+        return m_CalibratedControllerPose;
+    }
+
     void OpenXrLayer::ResetCalibratedHmdPose()
     {
         m_CalibratedHmdPose = {};
+        m_CalibratedControllerPose = {};
+        ++m_CalibrationGeneration;
     }
 
     void OpenXrLayer::SetCor(const XrPosef& pose) const
@@ -2178,7 +2185,7 @@ namespace openxr_api_layer
         m_Tracker->SetCorPose(pose);
     }
 
-    std::vector<std::pair<XrPosef, int>> OpenXrLayer::GetEstimatorSamples() const
+    std::vector<std::tuple<XrPosef, int, int, bool>> OpenXrLayer::GetEstimatorSamples() const
     {
         return m_CorEstimator->GetSamples();
     }
@@ -2348,12 +2355,12 @@ namespace openxr_api_layer
 
     void OpenXrLayer::SetCalibratedHmdPose(XrTime time)
     {
-        if (auto pose = GetCurrentPosition(time, false); pose.has_value())
-        {
-            m_CalibratedHmdPose = pose.value();
-            return;
-        }
-        m_CalibratedHmdPose = {};
+        m_CalibratedHmdPose = GetCurrentPosition(time, false);
+        m_CalibratedControllerPose = m_Tracker && m_Tracker->IsPhysicalEnabled()
+            ? GetCurrentPosition(time, true) : std::nullopt;
+        ++m_CalibrationGeneration;
+        if (m_CorEstimator && !m_CorEstimator->PublishCalibratedNeutrals())
+            ErrorLog("%s: could not publish calibration neutrals", __FUNCTION__);
     }
 
 

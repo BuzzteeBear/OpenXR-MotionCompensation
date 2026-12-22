@@ -291,6 +291,8 @@ namespace utility
             m_Active = false;
             m_Samples.clear();
             m_Axes.clear();
+            m_HeadsetLost = false;
+            m_ControllerLost = false;
             m_PoseMmf->Reset();
             m_CmdMmf->ConfirmReset();
 
@@ -331,21 +333,34 @@ namespace utility
                 TraceLoggingWriteStop(local, "CorEstimator::Execute", TLArg(false, "VirtualTracker"));
                 return;
             }
-            if (!TransmitHmd())
+            if (!TransmitNeutrals())
             {
-                TraceLoggingWriteStop(local, "CorEstimator::Execute", TLArg(false, "TransmitHmd"));
+                TraceLoggingWriteStop(local, "CorEstimator::Execute", TLArg(false, "TransmitNeutrals"));
                 return;
             }
 
             m_CmdMmf->ConfirmStart();
             
             m_Active = true;
+            m_Combined = m_CmdMmf->m_Headset && m_CmdMmf->m_Controller;
+            m_CalibrationGeneration = m_Layer->GetCalibrationGeneration();
             Log("cor estimation started");
+            return;
+        }
+
+        if (m_CalibrationGeneration != m_Layer->GetCalibrationGeneration())
+        {
+            ErrorLog("%s: calibration changed during estimation", __FUNCTION__);
+            m_Active = false;
+            m_CmdMmf->Failure();
             return;
         }
 
         if (m_CmdMmf->m_Stop)
         {
+            if (!m_PoseMmf->Transmit({}, static_cast<int>(PoseType::Hmd),
+                                     static_cast<int>(EstimatorSource::Headset), static_cast<int>(EstimatorSampleKind::EndOfStream)))
+                m_CmdMmf->Failure();
             m_CmdMmf->ConfirmStop();
             m_Active = false;
             Log("cor estimation stopped");
@@ -354,33 +369,73 @@ namespace utility
             return;
         }
 
-        auto pos = m_Layer->GetCurrentPosition(time, m_CmdMmf->m_Controller);
-        if (!pos.has_value())
+        if (m_CmdMmf->m_PoseType == 0) return;
+        bool available = false;
+        const auto transmitSource = [&](bool controller, bool& lost)
         {
+            const int source = static_cast<int>(controller ? EstimatorSource::Controller : EstimatorSource::Headset);
+            const auto pose = m_Layer->GetCurrentPosition(time, controller);
+            if (!pose.has_value())
+            {
+                if (!lost)
+                {
+                    lost = true;
+                    if (!m_PoseMmf->Transmit({}, m_CmdMmf->m_PoseType, source, static_cast<int>(EstimatorSampleKind::TrackingLost)))
+                        m_CmdMmf->Failure();
+                }
+                return;
+            }
+            lost = false;
+            available = true;
+            if (!m_PoseMmf->Transmit(pose.value(), m_CmdMmf->m_PoseType, source, static_cast<int>(EstimatorSampleKind::Sweep)))
+                m_CmdMmf->Failure();
+            m_Samples.push_back({pose.value(), m_CmdMmf->m_PoseType, source, m_Combined});
+        };
+        if (m_CmdMmf->m_Headset) transmitSource(false, m_HeadsetLost);
+        if (m_CmdMmf->m_Controller) transmitSource(true, m_ControllerLost);
+        if (!available && !m_Combined)
             m_CmdMmf->Failure();
-            return;
-        }
-        m_PoseMmf->Transmit(pos.value(), m_CmdMmf->m_PoseType);
-        m_Samples.push_back({pos.value(), m_CmdMmf->m_PoseType});
-        TraceLoggingWriteStop(local,
-                              "CorEstimator::Execute",
-                              TLArg(m_CmdMmf->m_PoseType, "Type"),
-                              TLArg(xr::ToString(pos.value()).c_str(), "Pose"));
+        TraceLoggingWriteStop(local, "CorEstimator::Execute", TLArg(m_CmdMmf->m_PoseType, "Type"));
 
     }
 
-    bool CorEstimator::TransmitHmd() const
+    bool CorEstimator::TransmitNeutrals() const
     {
         auto calibratedHmd = m_Layer->GetCalibratedHmdPose();
-        if (!calibratedHmd.has_value())
+        auto calibratedController = m_Layer->GetCalibratedControllerPose();
+        if ((!m_CmdMmf->m_Headset && !m_CmdMmf->m_Controller) ||
+            (m_CmdMmf->m_Headset && !calibratedHmd.has_value()) ||
+            (m_CmdMmf->m_Controller && !calibratedController.has_value()))
         {
             m_CmdMmf->Failure();
-            ErrorLog("%s: unable to obtain calibrated hmd pose", __FUNCTION__);
+            ErrorLog("%s: selected tracker has no calibrated neutral pose; recalibrate", __FUNCTION__);
             EventSink::Execute(Event::Error);
             return false;
         }
-        m_PoseMmf->Transmit(calibratedHmd.value(), static_cast<int>(PoseType::Hmd));
-        Log("transmitted hmd pose: %s", xr::ToString(calibratedHmd.value()).c_str());
+        if (!PublishCalibratedNeutrals())
+        {
+            m_CmdMmf->Failure();
+            return false;
+        }
+        return true;
+    }
+
+    bool CorEstimator::PublishCalibratedNeutrals() const
+    {
+        if (!m_Enabled) return true;
+        const auto calibratedHmd = m_Layer->GetCalibratedHmdPose();
+        const auto calibratedController = m_Layer->GetCalibratedControllerPose();
+        if ((calibratedHmd.has_value() &&
+             !m_PoseMmf->Transmit(calibratedHmd.value(), static_cast<int>(PoseType::Hmd),
+                                  static_cast<int>(EstimatorSource::Headset), static_cast<int>(EstimatorSampleKind::Neutral))) ||
+            (calibratedController.has_value() &&
+             !m_PoseMmf->Transmit(calibratedController.value(), static_cast<int>(PoseType::Hmd),
+                                  static_cast<int>(EstimatorSource::Controller), static_cast<int>(EstimatorSampleKind::Neutral))))
+        {
+            ErrorLog("%s: failed to queue calibrated neutral poses", __FUNCTION__);
+            if (m_Active) m_CmdMmf->Failure();
+            return false;
+        }
         return true;
     }
 
@@ -389,7 +444,7 @@ namespace utility
         return m_Axes;
     }
 
-    std::vector<std::pair<XrPosef, int>> CorEstimator::GetSamples()
+    std::vector<std::tuple<XrPosef, int, int, bool>> CorEstimator::GetSamples()
     {
         return m_Samples;
     }

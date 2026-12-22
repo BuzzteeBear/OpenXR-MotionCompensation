@@ -37,6 +37,32 @@ using namespace openxr_api_layer::log;
 
 namespace openxr_api_layer::graphics
 {
+    namespace
+    {
+        enum class SampleColor { White, Red, Green, Blue, Magenta, Yellow, Cyan };
+
+        constexpr SampleColor GetSampleColor(output::PoseType type, bool alternate)
+        {
+            switch (type)
+            {
+                case output::PoseType::Pitch: return alternate ? SampleColor::Magenta : SampleColor::Red;
+                case output::PoseType::Roll: return alternate ? SampleColor::Yellow : SampleColor::Green;
+                case output::PoseType::Yaw: return alternate ? SampleColor::Cyan : SampleColor::Blue;
+                case output::PoseType::Sway: return SampleColor::Magenta;
+                case output::PoseType::Surge: return SampleColor::Yellow;
+                case output::PoseType::Heave: return SampleColor::Cyan;
+                default: return SampleColor::White;
+            }
+        }
+
+        static_assert(GetSampleColor(output::PoseType::Pitch, false) == SampleColor::Red);
+        static_assert(GetSampleColor(output::PoseType::Roll, false) == SampleColor::Green);
+        static_assert(GetSampleColor(output::PoseType::Yaw, false) == SampleColor::Blue);
+        static_assert(GetSampleColor(output::PoseType::Pitch, true) == SampleColor::Magenta);
+        static_assert(GetSampleColor(output::PoseType::Roll, true) == SampleColor::Yellow);
+        static_assert(GetSampleColor(output::PoseType::Yaw, true) == SampleColor::Cyan);
+    }
+
     void Overlay::DestroySession(XrSession session)
     {
         TraceLocalActivity(local);
@@ -596,8 +622,9 @@ namespace openxr_api_layer::graphics
             // calculate estimator samples poses
             auto estimatorSamples = openXrLayer->GetEstimatorSamples();
 
-            for (auto& pose : estimatorSamples | std::views::keys)
+            for (auto& sample : estimatorSamples)
             {
+                auto& pose = std::get<0>(sample);
                 pose = xr::Normalize(xr::math::Pose::Multiply(
                     !compensated ? pose : xr::math::Pose::Multiply(pose, delta),
                     refToStage));
@@ -878,7 +905,7 @@ namespace openxr_api_layer::graphics
         // load image into texture
         ID3D11Device* const device = composition->getCompositionDevice()->getNativeDevice<graphics::D3D11>();
         auto image = std::make_unique<DirectX::ScratchImage>();
-        CHECK_HRCMD(DirectX::LoadFromDDSMemory(pImageFile,
+        CHECK_HRCMD(DirectX::LoadFromDDSMemory(static_cast<const uint8_t*>(pImageFile),
                                       imageFileSize,
                                       DirectX::DDS_FLAGS_NONE,
                                       nullptr,
@@ -934,7 +961,7 @@ namespace openxr_api_layer::graphics
                                 const XrPosef& trackerPose,
                                 bool compensated,
                                 bool calibrated,
-                                std::vector<std::pair<XrPosef, int>> estimatorSamples,
+                                std::vector<std::tuple<XrPosef, int, int, bool>> estimatorSamples,
                                 std::vector<std::tuple<int, XrPosef, float>> estimatorAxes,
                                 ICompositionFramework* composition)
     {
@@ -1015,15 +1042,16 @@ namespace openxr_api_layer::graphics
             graphicsDevice->draw(m_PassthroughActive ? m_MeshCGY : m_MeshCMY, trackerPose, m_MarkerSize);
         }
 
-        for (const auto& [pose, type] : estimatorSamples)
+        for (const auto& [pose, type, source, combined] : estimatorSamples)
         {
-            graphicsDevice->draw(static_cast<int>(output::PoseType::Yaw) == type     ? m_MeshPointB
-                                 : static_cast<int>(output::PoseType::Pitch) == type ? m_MeshPointR
-                                 : static_cast<int>(output::PoseType::Roll) == type  ? m_MeshPointG
-                                 : static_cast<int>(output::PoseType::Surge) == type ? m_MeshPointY
-                                 : static_cast<int>(output::PoseType::Sway) == type  ? m_MeshPointM
-                                 : static_cast<int>(output::PoseType::Heave) == type ? m_MeshPointC
-                                                                                     : m_MeshPoint,
+            const auto color = GetSampleColor(static_cast<output::PoseType>(type),
+                                              combined && source == static_cast<int>(output::EstimatorSource::Controller));
+            graphicsDevice->draw(color == SampleColor::Red ? m_MeshPointR
+                                 : color == SampleColor::Green ? m_MeshPointG
+                                 : color == SampleColor::Blue ? m_MeshPointB
+                                 : color == SampleColor::Magenta ? m_MeshPointM
+                                 : color == SampleColor::Yellow ? m_MeshPointY
+                                 : color == SampleColor::Cyan ? m_MeshPointC : m_MeshPoint,
                                  pose,
                                  {0.001f, 0.001f, 0.001f});
         }

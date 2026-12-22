@@ -295,17 +295,20 @@ namespace utility
         explicit CorEstimator(openxr_api_layer::OpenXrLayer* layer);
         bool Init();
         void Execute(XrTime time);
-        bool TransmitHmd() const;
+        bool TransmitNeutrals() const;
+        bool PublishCalibratedNeutrals() const;
         std::vector<std::tuple<int, XrPosef, float>> GetAxes();
-        std::vector<std::pair<XrPosef, int>> GetSamples();
+        std::vector<std::tuple<XrPosef, int, int, bool>> GetSamples();
 
       private:
         bool m_Enabled{false}, m_Active{false}, m_UseTracker{false};
+        bool m_HeadsetLost{false}, m_ControllerLost{false}, m_Combined{false};
+        uint64_t m_CalibrationGeneration{0};
         std::unique_ptr<input::CorEstimatorCmd> m_CmdMmf{};
         std::unique_ptr<input::CorEstimatorResult> m_ResultMmf{};
         std::unique_ptr<output::PoseMmf> m_PoseMmf{};
         openxr_api_layer::OpenXrLayer* m_Layer = nullptr;
-        std::vector<std::pair<XrPosef, int>> m_Samples{};
+        std::vector<std::tuple<XrPosef, int, int, bool>> m_Samples{};
         std::vector<std::tuple<int, XrPosef, float>> m_Axes{};
     };
 

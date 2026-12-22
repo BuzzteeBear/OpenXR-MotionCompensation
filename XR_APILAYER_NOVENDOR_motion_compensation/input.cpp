@@ -55,6 +55,7 @@ namespace input
         m_Error = false;
         m_PoseType = cmd & 7;
         m_Controller = cmd & static_cast<int>(CorEstimatorFlags::controller);
+        m_Headset = cmd & static_cast<int>(CorEstimatorFlags::headset);
         m_Start = cmd & static_cast<int>(CorEstimatorFlags::start);
         m_Stop = cmd & static_cast<int>(CorEstimatorFlags::stop);
         m_Reset = cmd & static_cast<int>(CorEstimatorFlags::reset);
@@ -530,7 +531,8 @@ namespace input
             else
             {
                 m_Layer->m_Activated = m_Layer->m_Tracker->ResetReferencePose(m_Layer->m_Session, time);
-                m_Layer->SetCalibratedHmdPose(time);
+                if (m_Layer->m_Activated) m_Layer->SetCalibratedHmdPose(time);
+                else m_Layer->ResetCalibratedHmdPose();
             }
         }
         else
@@ -572,7 +574,8 @@ namespace input
         if (m_Layer->m_Activated || m_Layer->LazyInit(time))
         {
             success = m_Layer->m_Tracker->ResetReferencePose(m_Layer->m_Session, time);
-            m_Layer->SetCalibratedHmdPose(time);
+            if (success) m_Layer->SetCalibratedHmdPose(time);
+            else m_Layer->ResetCalibratedHmdPose();
         }
         if (!success)
         {

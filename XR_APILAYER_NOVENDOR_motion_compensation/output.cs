@@ -100,5 +100,6 @@ namespace output
 		stop = 1 << 6,
 		failure = 1 << 7,
 		reset = 1 << 8,
+		headset = 1 << 9,
 	};
 }

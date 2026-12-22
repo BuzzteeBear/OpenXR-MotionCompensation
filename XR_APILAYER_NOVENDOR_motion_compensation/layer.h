@@ -111,9 +111,11 @@ namespace openxr_api_layer
         bool SyncActions(const std::string& caller);
         std::optional<XrPosef> GetCurrentPosition(XrTime time, bool tracker);
         std::optional<XrPosef> GetCalibratedHmdPose() const;
+        std::optional<XrPosef> GetCalibratedControllerPose() const;
+        uint64_t GetCalibrationGeneration() const { return m_CalibrationGeneration.load(); }
         void ResetCalibratedHmdPose();
         void SetCor(const XrPosef& pose) const;
-        std::vector<std::pair<XrPosef, int>> GetEstimatorSamples() const;
+        std::vector<std::tuple<XrPosef, int, int, bool>> GetEstimatorSamples() const;
         std::vector<std::tuple<int, XrPosef, float>> GetEstimatorAxes() const;
         void LogCurrentInteractionProfileAndSource(const std::string& caller);
 
@@ -191,6 +193,8 @@ namespace openxr_api_layer
         std::map<XrSpace, std::pair<XrPosef, XrPosef>> m_RefToStageMap{};
         std::unique_ptr<XrPosef> m_EyeToHmd{};
         std::optional<XrPosef> m_CalibratedHmdPose{};
+        std::optional<XrPosef> m_CalibratedControllerPose{};
+        std::atomic_uint64_t m_CalibrationGeneration{0};
         std::string m_Application;
         std::string m_SubActionPath;
         XrPath m_XrSubActionPath{XR_NULL_PATH};

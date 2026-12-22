@@ -95,7 +95,7 @@ namespace output
       
         void UpdateMmf()
         {
-            Element element;
+            Element element{};
             utility::Mmf mmf;
             mmf.SetWriteable(sizeof(element));
             mmf.SetName(m_MmfName);
@@ -169,11 +169,29 @@ namespace output
     // Singleton accessor.
     EventMmf* GetEventMmf();    
 
-    class PoseMmf : public QueuedMmf<std::pair<XrPosef, int32_t>>
+    enum class EstimatorSource : int32_t { Headset = 1, Controller = 2 };
+    enum class EstimatorSampleKind : int32_t { Sweep = 1, Neutral = 2, TrackingLost = 3, EndOfStream = 4 };
+
+    struct PoseSample
+    {
+        XrPosef pose{};
+        int32_t sampleType{};
+        // QPC enqueue time for sweep-window filtering; both source poses use the same OpenXR frame time.
+        int64_t captureTicks{};
+        int32_t source{};
+        int32_t kind{};
+    };
+    static_assert(sizeof(PoseSample) == 48);
+    static_assert(offsetof(PoseSample, sampleType) == 28);
+    static_assert(offsetof(PoseSample, captureTicks) == 32);
+    static_assert(offsetof(PoseSample, source) == 40);
+    static_assert(offsetof(PoseSample, kind) == 44);
+
+    class PoseMmf : public QueuedMmf<PoseSample>
     {
       public:
         PoseMmf() : QueuedMmf("Local\\OXRMC_PositionOutput") {};
-        void Transmit(const XrPosef& position, int poseType);
+        bool Transmit(const XrPosef& position, int poseType, int source, int kind);
         void Reset();
 
       private: 

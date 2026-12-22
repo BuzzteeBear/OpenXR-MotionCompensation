@@ -93,7 +93,7 @@ namespace openxr_api_layer::graphics
                            const XrPosef& trackerPose,
                            bool compensated,
                            bool calibrated,
-                           std::vector<std::pair<XrPosef, int>> estimatorSamples,
+                           std::vector<std::tuple<XrPosef, int, int, bool>> estimatorSamples,
                            std::vector<std::tuple<int, XrPosef, float>> estimatorAxes,
                            ICompositionFramework* composition);
         static std::vector<SimpleMeshVertex> CreateMarker(bool reference, bool avoidMagenta);

@@ -110,7 +110,7 @@ namespace tracker
         TraceLoggingWriteStop(local, "ControllerBase::SetReferencePose");
     }
 
-    bool ControllerBase::GetControllerPose(XrPosef& trackerPose, XrSession session, XrTime time)
+    bool ControllerBase::GetControllerPose(XrPosef& trackerPose, XrSession session, XrTime time, bool requireTracked)
     {
         TraceLocalActivity(local);
         TraceLoggingWriteStart(local,
@@ -172,7 +172,7 @@ namespace tracker
                 XR_FAILED(result))
             {
                 ErrorLog("%s: xrLocateSpace failed: %s", __FUNCTION__, xr::ToCString(result));
-                if (XR_ERROR_TIME_INVALID == result && m_LastPoseTime != 0)
+                if (!requireTracked && XR_ERROR_TIME_INVALID == result && m_LastPoseTime != 0)
                 {
                     TraceLoggingWriteTagged(local,
                                             "ControllerBase::GetControllerPose",
@@ -196,7 +196,7 @@ namespace tracker
                 return false;
             }
 
-            if (!Pose::IsPoseValid(location.locationFlags))
+            if (!Pose::IsPoseValid(location.locationFlags) || (requireTracked && !Pose::IsPoseTracked(location)))
             {
                 if (!m_ConnectionLost)
                 {

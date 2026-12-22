@@ -22,7 +22,8 @@ namespace tracker
         virtual bool GetPoseDelta(XrPosef& poseDelta, XrSession session, XrTime time);
         [[nodiscard]] virtual XrPosef GetLastPoseDelta() const;
         virtual bool ResetReferencePose(XrSession session, XrTime time);
-        bool GetControllerPose(XrPosef& trackerPose, XrSession session, XrTime time);
+        bool GetControllerPose(XrPosef& trackerPose, XrSession session, XrTime time, bool requireTracked = false);
+        [[nodiscard]] bool IsPhysicalEnabled() const { return m_PhysicalEnabled; }
         virtual void SetCorPose(const XrPosef& pose) {};
 
       protected:
